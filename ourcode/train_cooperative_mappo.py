@@ -5,7 +5,7 @@ only that agent's 7-feature market/inventory observation. A centralized critic
 receives the latest observed state of all three agents (plus availability and
 active-agent indicators). Agents share policy parameters and a TEAM P&L reward.
 
-This is an event-driven, parameter-sharing CTDE PPO prototype: wakeups are
+This is an event-driven, parameter-sharing CTDE PPO prototype, wakeups are
 asynchronous and the critic's other-agent observations can be stale. It is NOT
 an implementation of the complete standard synchronous MAPPO algorithm.
 

@@ -1,18 +1,23 @@
 """
-Final analysis: the pre-specified primary metrics, paired by seed, for any number of result folders.
+Final analysis (v2): paired shock-minus-no-shock effects for the four metrics in the project abstract, plus direct
+comparisons between policy families .
 
-    uv run python ourcode/final_analysis.py results/matched_ippo results/matched_mappo_team results/matched_mappo_individual
-    uv run python ourcode/final_analysis.py results/shared_ippo_shock_20000        # older fixed-size runs also work
-    options: --frac 0.5   (which shock fraction to show in the forest plot)
+    uv run python ourcode/final_analysis.py results/matched_passive results/matched_ippo results/matched_mappo_team results/matched_mappo_individual --max-seed 20
 
-PRIMARY METRICS (shock run minus the matching no-shock run, same seed):
-  P1 depth_drop     : (minimum bid depth in the first 2 min after the shock) / (mean bid depth in the 5 min before) - 1
-  P2 spread_widen   : mean spread in the first 5 min after the shock minus the pre-shock median spread (cents)
-  P3 withdraw_share : share of agent decisions in the first 10 min after the shock that choose WITHDRAW_BOTH
-                      (voluntary only; agents blocked by the +/-50 inventory cap are NOT counted as withdrawn)
-SECONDARY: at_cap_share (decisions made while at the inventory cap), action synchrony vs chance.
+Metrics (each = shock run minus the matching no-shock run, same seed):
+  P1 depth_drop     : min bid depth in first 2 min after shock / mean bid depth in the 5 min before - 1
+  P2 spread_widen   : mean spread in first 5 min after shock minus pre-shock median spread (cents)
+  P3 withdraw_share : share of agent decisions in first 10 min after shock that are WITHDRAW_BOTH (voluntary only)
+  impact_bps        : lowest mid-price in first 2 min after shock vs mean mid before, in basis points
+                      (PROXY for execution slippage: the shock order's own fill price is not logged)
+  vol_bps           : std of 5-second mid-price log returns in first 5 min after shock, in basis points
+  recovery_s        : seconds until spread <= baseline+2 cents AND bid depth >= 90% of pre-shock depth for 60 s
+                      (capped at 1200 s if it never recovers)
+  quote_corr        : mean pairwise correlation across the 3 agents of their open-order counts, per minute, 20 min after shock
+Direct comparisons (family A minus family B, same seed and shock size) are printed for --contrast-frac.
 """
 import argparse
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -20,10 +25,14 @@ import pandas as pd
 
 import config as C
 
+warnings.filterwarnings("ignore", category=RuntimeWarning)
 T = C.SHOCK_SECONDS
 CAP = 50
-MIN_FILL = 0.95   # set by --min-fill: shocked runs filled below this share of their target are dropped (0 = keep all)
-METRICS = ["depth_drop", "spread_widen", "withdraw_share"]
+MAX_SEED = 0
+MIN_FILL = 0.95
+PRIMARY = ["depth_drop", "spread_widen", "withdraw_share"]
+EXTRA = ["impact_bps", "vol_bps", "recovery_s", "quote_corr"]
+ALLM = PRIMARY + EXTRA
 LABELS = {"depth_drop": "P1  bid-depth drop\n(fraction of pre-shock depth)",
           "spread_widen": "P2  spread widening\n(cents)",
           "withdraw_share": "P3  voluntary withdrawal\n(share of decisions)"}
@@ -36,26 +45,60 @@ def ci(x):
     n = len(x)
     if n < 2:
         return (x.mean() if n else np.nan), np.nan, n
-    df = n - 1
-    t = next((TC[k] for k in sorted(TC) if k >= df), 1.96)
+    t = next((TC[k] for k in sorted(TC) if k >= n - 1), 1.96)
     return x.mean(), t * x.std(ddof=1) / np.sqrt(n), n
 
 
+def recovery_time(obs, base_spread, pre_depth, hold=60, tol=2.0, depth_frac=0.9, horizon=1200):
+    if not (pre_depth and pre_depth > 0) or np.isnan(base_spread):
+        return np.nan
+    post = obs[(obs.sim_time_s >= T) & (obs.sim_time_s < T + horizon)]
+    ok = ((post.spread_cents <= base_spread + tol) & (post.bid_depth >= depth_frac * pre_depth)).to_numpy()
+    t = post.sim_time_s.to_numpy()
+    for i in range(len(t)):
+        j = int(np.searchsorted(t, t[i] + hold))
+        if j > len(t):
+            break
+        if ok[i:j].all():
+            return float(t[i] - T)
+    return float(horizon)
+
+
+def quote_corr(g):
+    p = g[g.who.str.startswith("PPO") & (g.sim_time_s >= T) & (g.sim_time_s < T + 1200)].copy()
+    if p.empty:
+        return np.nan
+    p["bin"] = (p.sim_time_s // 60).astype(int)
+    w = p.pivot_table(index="bin", columns="who", values="n_open_orders", aggfunc="first")
+    if w.shape[1] < 2 or len(w) < 4:
+        return np.nan
+    c = w.corr().to_numpy()
+    off = c[~np.eye(len(c), dtype=bool)]
+    return float(np.nanmean(off)) if np.isfinite(off).any() else np.nan
+
+
 def run_metrics(g):
-    obs = g[g.who == "OBSERVER"]
-    spread = pd.to_numeric(obs.spread_cents, errors="coerce")
-    obs = obs.assign(spread_cents=spread)
+    obs = g[g.who == "OBSERVER"].sort_values("sim_time_s")
+    bid = pd.to_numeric(obs.best_bid, errors="coerce"); ask = pd.to_numeric(obs.best_ask, errors="coerce")
+    obs = obs.assign(spread_cents=pd.to_numeric(obs.spread_cents, errors="coerce"), mid=(bid + ask) / 2)
     pre = obs[(obs.sim_time_s >= T - 300) & (obs.sim_time_s < T)]
     post2 = obs[(obs.sim_time_s >= T) & (obs.sim_time_s < T + 120)]
     post5 = obs[(obs.sim_time_s >= T) & (obs.sim_time_s < T + 300)]
     pre_depth = pre.bid_depth.mean()
+    base_spread = pre.spread_cents.median()
+    pre_mid = pre.mid.mean()
     p = g[g.who.str.startswith("PPO") & (g.sim_time_s >= T) & (g.sim_time_s < T + 600)]
+    m5 = post5.mid.dropna()
     return {
         "pre_depth": pre_depth,
         "depth_drop": (post2.bid_depth.min() / pre_depth - 1) if pre_depth and pre_depth > 0 else np.nan,
-        "spread_widen": post5.spread_cents.mean() - pre.spread_cents.median(),
+        "spread_widen": post5.spread_cents.mean() - base_spread,
         "withdraw_share": (p.action == "WITHDRAW_BOTH").mean() if len(p) else np.nan,
         "at_cap_share": (p.inventory.abs() >= CAP).mean() if len(p) else np.nan,
+        "impact_bps": (post2.mid.min() / pre_mid - 1) * 1e4 if pre_mid and pre_mid > 0 else np.nan,
+        "vol_bps": np.log(m5[m5 > 0]).diff().std() * 1e4 if len(m5) > 3 else np.nan,
+        "recovery_s": recovery_time(obs, base_spread, pre_depth),
+        "quote_corr": quote_corr(g),
         "shock_filled": g.shock_filled.max() if "shock_filled" in g else np.nan,
         "shock_target": g.shock_target.max() if "shock_target" in g else np.nan,
     }
@@ -63,27 +106,25 @@ def run_metrics(g):
 
 def load(folder):
     df = pd.read_csv(Path(folder) / "evaluation.csv")
-    keep = "ppo" if (df.policy == "ppo").any() else df.policy.iloc[0]   # passive-only folders keep "passive"
+    keep = "ppo" if (df.policy == "ppo").any() else df.policy.iloc[0]
     df = df[df.policy == keep].copy()
-    if "shock_frac" not in df:                       # older fixed-size runs: label the shock "full"
+    if MAX_SEED:
+        df = df[df.seed <= MAX_SEED].copy()
+    if "shock_frac" not in df:
         df["shock_frac"] = np.where(df.shock == 1, -1.0, 0.0)
     return df
 
 
 def paired(df):
-    rows = []
-    for (seed, frac), g in df.groupby(["seed", "shock_frac"]):
-        rows.append({"seed": seed, "frac": frac, **run_metrics(g)})
+    rows = [{"seed": seed, "frac": frac, **run_metrics(g)} for (seed, frac), g in df.groupby(["seed", "shock_frac"])]
     r = pd.DataFrame(rows)
     base = r[r.frac == 0].set_index("seed")
     out = []
     for frac in sorted(f for f in r.frac.unique() if f != 0):
         on = r[r.frac == frac].set_index("seed")
-        d = pd.DataFrame({m: on[m] - base[m] for m in METRICS + ["at_cap_share"]})
-        d["shock_filled"] = on.shock_filled
-        d["shock_target"] = on.shock_target
-        d["pre_depth"] = on.pre_depth
-        d["dose"] = on.shock_filled / on.pre_depth            # ACTUAL shares sold / visible bid depth before the shock
+        d = pd.DataFrame({m: on[m] - base[m] for m in ALLM + ["at_cap_share"]})
+        d["shock_filled"], d["shock_target"], d["pre_depth"] = on.shock_filled, on.shock_target, on.pre_depth
+        d["dose"] = on.shock_filled / on.pre_depth
         d["frac"] = frac
         if MIN_FILL and on.shock_target.notna().all():
             keep = (on.shock_filled >= MIN_FILL * on.shock_target).reindex(d.index).fillna(False)
@@ -97,35 +138,35 @@ def paired(df):
 def synchrony(df, bin_s=60):
     p = df[df.who.str.startswith("PPO")].copy()
     p["bin"] = (p.sim_time_s // bin_s).astype(int)
-    keys = ["seed", "shock_frac", "bin"]
-    w = p.pivot_table(index=keys, columns="who", values="action", aggfunc="first").dropna()
+    w = p.pivot_table(index=["seed", "shock_frac", "bin"], columns="who", values="action", aggfunc="first").dropna()
     if w.empty:
         return {}
     a = w.to_numpy()
-    same = (a == a[:, [0]]).all(axis=1)
-    wd = (a == "WITHDRAW_BOTH").all(axis=1)
+    same = (a == a[:, [0]]).all(axis=1); wd = (a == "WITHDRAW_BOTH").all(axis=1)
     cats = np.unique(a)
     pr = np.array([[np.mean(a[:, i] == c) for c in cats] for i in range(a.shape[1])])
-    return {"all_same": same.mean(), "chance_same": float(np.sum(np.prod(pr, axis=0))),
-            "all_withdraw": wd.mean(), "n": len(w)}
+    return {"all_same": same.mean(), "chance_same": float(np.sum(np.prod(pr, axis=0))), "all_withdraw": wd.mean(), "n": len(w)}
 
 
 def pick_frac(fracs, want):
     pos = [f for f in fracs if f > 0]
-    if pos:
-        return min(pos, key=lambda f: abs(f - want))
-    return -1.0 if -1.0 in fracs else None
+    return min(pos, key=lambda f: abs(f - want)) if pos else (-1.0 if -1.0 in fracs else None)
+
+
+def find(store, key):
+    return next((n for n in store if key in n), None)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("folders", nargs="+")
-    ap.add_argument("--frac", type=float, default=0.5)
-    ap.add_argument("--min-fill", type=float, default=0.95,
-                    help="drop shocked runs whose fill is below this share of the target (0 keeps everything)")
+    ap.add_argument("--frac", type=float, default=0.5, help="shock fraction shown in the forest plot")
+    ap.add_argument("--contrast-frac", type=float, default=0.75, help="shock fraction for the family-vs-family contrasts")
+    ap.add_argument("--min-fill", type=float, default=0.95)
+    ap.add_argument("--max-seed", type=int, default=0)
     args = ap.parse_args()
-    global MIN_FILL
-    MIN_FILL = args.min_fill
+    global MIN_FILL, MAX_SEED
+    MIN_FILL, MAX_SEED = args.min_fill, args.max_seed
 
     summary, store = [], {}
     for f in args.folders:
@@ -133,13 +174,12 @@ def main():
         df = load(f)
         d = paired(df)
         store[name] = d
-        print("\n" + "=" * 86 + f"\n{name}   ({df.seed.nunique()} seeds)\n" + "=" * 86)
+        print("\n" + "=" * 90 + f"\n{name}   ({df.seed.nunique()} seeds)\n" + "=" * 90)
         for frac, g in d.groupby("frac"):
             label = "full sweep (as run)" if frac == -1 else f"shock = {frac:.2f} x pre-shock bid depth"
             print(f"  {label}   median fill {g.shock_filled.median():.0f} shares, n={len(g)} seeds")
-            for m in METRICS + ["at_cap_share"]:
-                mu, h, n = ci(g[m])
-                pos = int((g[m] > 0).sum())
+            for m in ALLM + ["at_cap_share"]:
+                mu, h, n = ci(g[m]); pos = int((g[m] > 0).sum())
                 print(f"    {m:15s} {mu:9.3f} +/- {h:7.3f}   (positive in {pos}/{n})")
                 summary.append({"family": name, "frac": frac, "metric": m, "mean": mu, "ci95": h, "n": n, "n_positive": pos})
         s = synchrony(df)
@@ -148,6 +188,34 @@ def main():
                   f"(excess {s['all_same'] - s['chance_same']:+.3f}); all-3 WITHDRAW {s['all_withdraw']:.3f}  (n={s['n']} agent-minutes)")
             summary.append({"family": name, "frac": np.nan, "metric": "sync_excess", "mean": s["all_same"] - s["chance_same"],
                             "ci95": np.nan, "n": s["n"], "n_positive": np.nan})
+
+    # direct comparisons between families (same seed, same shock size) ----
+    pairs = [("team", "ippo", "coordinated MAPPO minus independent PPO   <-- the research question"),
+             ("team", "individual", "team-reward MAPPO minus individual-reward MAPPO   <-- the control group"),
+             ("individual", "ippo", "individual-reward MAPPO minus independent PPO"),
+             ("ippo", "passive", "independent PPO minus passive"),
+             ("team", "passive", "team MAPPO minus passive"),
+             ("individual", "passive", "individual MAPPO minus passive")]
+    print("\n" + "=" * 90 + f"\nFAMILY-VS-FAMILY DIFFERENCES IN SHOCK EFFECT  (shock size {args.contrast_frac}x depth; mean +/- 95% CI)\n" + "=" * 90)
+    for a_key, b_key, title in pairs:
+        an, bn = find(store, a_key), find(store, b_key)
+        if not an or not bn or an == bn or not len(store[an]) or not len(store[bn]):
+            continue
+        for frac in sorted(store[an].frac.unique()):
+            A = store[an][store[an].frac == frac].set_index("seed"); B = store[bn][store[bn].frac == frac].set_index("seed")
+            common = A.index.intersection(B.index)
+            if len(common) < 2:
+                continue
+            show = abs(frac - args.contrast_frac) < 1e-9 or frac == -1
+            if show:
+                print(f"\n  {title}   (size {frac}, n={len(common)})")
+            for m in ALLM:
+                mu, h, n = ci(A.loc[common, m] - B.loc[common, m])
+                summary.append({"family": f"{an}_minus_{bn}", "frac": frac, "metric": m, "mean": mu, "ci95": h, "n": n,
+                                "n_positive": int(((A.loc[common, m] - B.loc[common, m]) > 0).sum())})
+                if show:
+                    flag = "" if (np.isnan(h) or abs(mu) <= h) else "   <-- excludes zero"
+                    print(f"    {m:15s} {mu:9.3f} +/- {h:7.3f}{flag}")
     pd.DataFrame(summary).to_csv(C.RESULTS_DIR / "final_summary.csv", index=False)
 
     # ---- figure ----
@@ -158,7 +226,7 @@ def main():
     cols = ["#6b6b6b", "#1f77b4", "#d62728", "#2ca02c", "#9467bd"]
     fig, ax = plt.subplots(1, 4, figsize=(12, 3.0), dpi=200)
     rng = np.random.RandomState(0)
-    for a, m in zip(ax[:3], METRICS):
+    for a, m in zip(ax[:3], PRIMARY):
         for i, nme in enumerate(names):
             d = store[nme]
             fr = pick_frac(sorted(d.frac.unique()), args.frac) if len(d) else None
@@ -171,7 +239,7 @@ def main():
         a.axvline(0, color="k", lw=.8); a.set_title(LABELS[m], fontsize=8, fontweight="bold")
         a.set_yticks(range(len(names))); a.set_ylim(len(names) - .4, -.6)
         a.set_yticklabels(names if a is ax[0] else [], fontsize=7); a.tick_params(labelsize=7); a.grid(axis="x", ls=":", alpha=.5)
-    for i, nme in enumerate(names):                    # dose-response on the ACTUAL dose (filled / pre-shock depth)
+    for i, nme in enumerate(names):
         d = store[nme].dropna(subset=["dose", "depth_drop"])
         if len(d) < 2:
             continue

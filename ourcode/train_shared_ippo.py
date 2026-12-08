@@ -36,7 +36,7 @@ N_AGENTS = 3
 
 
 class NamedGymAgent(FinancialGymAgent):
-    """Tell the outer trainer which agent is requesting a decision."""
+    """Tell outer trainer which agent is requesting a decision."""
 
     def act_on_wakeup(self):
         return {"agent_id": self.id, "raw_state": super().act_on_wakeup()}
@@ -58,7 +58,7 @@ def current_model_path(index):
 class SharedMarketTrainingEnv(gym.Env):
     """One learner + two frozen PPO peers, all trading in one ABIDES kernel.
 
-    The selected learner receives only its own Gym observation and reward.
+    The selected learner receives Gym observation and reward.
     Other agents act autonomously in the exact same limit order book.
     """
 
@@ -108,7 +108,7 @@ class SharedMarketTrainingEnv(gym.Env):
 
         config = rmsc04.build_config(
             seed=self.episode_seed,
-            end_time=C.END_TIME,  # same market as evaluate_agents.py (full rmsc04 template)
+            end_time=C.END_TIME,  # same market as evaluate_agents.py 
             book_logging=False,
             log_orders=False,
         )
@@ -191,12 +191,12 @@ class SharedMarketTrainingEnv(gym.Env):
         if event["done"]:
             # At the close, ABIDES does not issue another scheduled wakeup.
             # Calculate the remaining change in marked-to-market wealth
-            # from this agent's final account and latest observed trade.
+            # agent's final account and latest observed trade.
             agent = self.agents[self.learner_index]
             account = agent.get_internal_data()
             last_trade = agent.parsed_mkt_data.get("last_transaction")
             if last_trade is None:
-                # Rare case: no valid transaction price was received.
+                # no valid transaction price was received.
                 reward = 0.0
                 has_final_price = False
             else:

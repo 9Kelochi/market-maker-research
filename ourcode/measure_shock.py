@@ -6,7 +6,7 @@ OUTPUT = Path("results_shock")
 normal = pd.read_csv(OUTPUT / "normal.csv")
 shock = pd.read_csv(OUTPUT / "shock.csv")
 
-# Recompute spread just in case
+# Recompute spread
 for df in [normal, shock]:
     df["spread_usd"] = (df["ask_price_cents"] - df["bid_price_cents"]) / 100.0
 

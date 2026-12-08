@@ -2,10 +2,7 @@
 """
 Evaluate three independently trained PPO agents in one shared ABIDES-NG market.
 
-This script uses the models trained by train_shared_ippo.py and evaluates
-their behavior during normal market conditions and sudden sell shocks.
-
-The experiment includes four scenarios:
+This includes four scenarios:
 1. Passive agents without a shock
 2. Passive agents with a shock
 3. PPO agents without a shock
@@ -200,7 +197,7 @@ def main():
 
     generate_graph(evaluation_path, output_dir)
 
-    print("\nShared-market PPO evaluation completed!")
+    print("\nShared-market PPO evaluation completed")
 
 
 if __name__ == "__main__":

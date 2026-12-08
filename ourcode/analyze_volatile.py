@@ -5,7 +5,7 @@ import matplotlib.pyplot as plt
 
 output = Path("results_volatile")
 
-# Load existing simulation data
+# simulation data
 df = pd.read_csv(output / "market_data.csv")
 
 # Divide the trading day into five-minute intervals

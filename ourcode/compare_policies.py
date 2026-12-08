@@ -7,7 +7,6 @@ For each folder prints, for the PPO-condition runs only:
   1. paired shock effects (shock minus no-shock, same seed) with 95% CI
   2. action synchrony: how often all 3 agents pick the same action in the same minute,
      compared with the rate expected by chance if the agents acted independently
-     (given each agent's own action frequencies). Excess synchrony is the thing to look for.
 """
 import sys
 from pathlib import Path

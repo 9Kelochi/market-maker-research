@@ -24,4 +24,4 @@ OBSERVER_FIRST_INTERVAL = "00:02:00"
 OBSERVER_STEP = "5s"                       
 
 BASELINE_WINDOW_S = 600                      # pre-shock window used as baseline
-POST_HORIZON_S = 20 * 60                     # integrate excess spread this long
+POST_HORIZON_S = 20 * 60                     #long spread 

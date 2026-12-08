@@ -10,7 +10,7 @@ from abides_markets.simulation import (
     ResultProfile,
 )
 
-# Create an output folder
+#  output folder
 output = Path("results_volatile")
 output.mkdir(exist_ok=True)
 
@@ -41,7 +41,7 @@ if market.l1_series is None:
 
 df = market.l1_series.as_dataframe()
 
-# Calculate elapsed time in minutes
+#  elapsed time in minutes
 df["minutes"] = (
     df["time_ns"] - df["time_ns"].iloc[0]
 ) / 60_000_000_000
@@ -71,7 +71,7 @@ agents = pd.DataFrame([
 
 agents.to_csv(output / "agent_results.csv", index=False)
 
-# Print important metrics
+#  important metrics
 print("\n=== CALCULATED METRICS ===")
 print(f"Average spread: ${df['spread_usd'].mean():.4f}")
 print(f"Average best-level depth: {df['best_level_depth'].mean():.2f}")

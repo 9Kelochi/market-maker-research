@@ -24,7 +24,7 @@ def run_experiment(name, with_shock):
         .seed(SEED)
     )
 
-    # Add a large sell order only in the shock experiment
+    # large sell order in the shock experiment
     if with_shock:
         builder.enable_agent(
             ImpactOrderAgentConfig(
@@ -66,7 +66,7 @@ def run_experiment(name, with_shock):
 
     df.to_csv(OUTPUT / f"{name}.csv", index=False)
 
-    # Check actual execution of the shock order
+    
     if with_shock:
         impact_ids = {
             a.agent_id for a in result.agents
@@ -92,7 +92,6 @@ def run_experiment(name, with_shock):
     return df
 
 
-# Run both scenarios
 normal = run_experiment("normal", False)
 shock = run_experiment("shock", True)
 
@@ -110,7 +109,7 @@ for column, ylabel, filename in [
             (df["minutes"] <= 20)
         ].copy()
 
-        # One-second median for a clearer chart
+      
         section["second"] = (section["minutes"] * 60).astype(int)
         grouped = section.groupby("second")[column].median()
 
@@ -137,4 +136,4 @@ for column, ylabel, filename in [
     plt.savefig(OUTPUT / filename, dpi=150)
     plt.close()
 
-print("\nExperiment complete! Results saved to results_shock/")
+print("\nExperiment complete , Results saved to results_shock/")

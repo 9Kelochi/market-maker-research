@@ -1,5 +1,5 @@
 """
-Evaluate the cooperative MAPPO prototype in the SAME shock harness as independent/shared PPO.
+This evaluates the cooperative MAPPO prototype in the SAME shock harness as independent/shared PPO.
 
 Reuses evaluate_agents.run_one, so the market, observer, shock agent, seeds and metrics are
 identical. The shared actor is wrapped so run_one can call it like an SB3 model.
@@ -7,11 +7,7 @@ No centralized critic is needed at execution time (decentralized execution).
 
 From repo root:
     uv run --with stable-baselines3 python ourcode/evaluate_mappo.py --seeds 1 2 3 --shock-size 20000
-Options:
-    --sample           sample actions from the policy instead of argmax (matches training)
-    --with-passive     also run passive baselines (otherwise reuse them from the IPPO folder)
-    --checkpoint PATH  default models/cooperative_mappo/team_actor_critic.pt
-    --tag NAME         output folder: results/NAME_shock_SIZE  (default: mappo)
+
 """
 import argparse
 from pathlib import Path
@@ -34,8 +30,7 @@ class MappoPolicy:
         self.default_deterministic = deterministic
 
     def predict(self, obs, deterministic=None):
-        # evaluate_agents.run_one always passes deterministic=True, which would silently
-        # override the --sample flag. The policy's own setting wins; the argument is ignored.
+
         det = self.default_deterministic
         x = torch.as_tensor(normalize_observation(obs))
         with torch.no_grad():
@@ -74,7 +69,7 @@ def main():
 
     actor = load_actor(args.checkpoint)
     policy = MappoPolicy(actor, deterministic=not args.sample)
-    models = [policy] * C.N_PPO          # parameter sharing: same actor for all 3 agents
+    models = [policy] * C.N_PPO          # same actor for all 3 agents
 
     modes = [True] + ([False] if args.with_passive else [])
     rows = []
@@ -86,7 +81,6 @@ def main():
                       flush=True)
                 # Re-seed the sampling RNG so the shock-off and shock-on runs of a seed draw the SAME
                 # actions until the shock; otherwise the pair differs before t=shock and the paired
-                # comparison is contaminated by sampling noise.
                 torch.manual_seed(10_000 + seed)
                 rows.extend(evaluation.run_one(models=models, use_ppo=use_ppo,
                                                shock_on=shock_on, seed=seed))
@@ -103,7 +97,7 @@ def main():
     path = shared.save_results(df, out)
     try:
         shared.generate_graph(path, out)
-    except Exception as e:                # the plot is optional; never lose the CSVs
+    except Exception as e:               #optional plot
         print(f"(plot skipped: {e})")
     print("\nMAPPO evaluation completed. NOTE: policy label stays 'ppo' in the CSV; "
           f"the folder name ({out.name}) identifies it.")

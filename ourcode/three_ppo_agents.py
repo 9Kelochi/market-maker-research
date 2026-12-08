@@ -28,13 +28,11 @@ MODEL_DIR = ROOT / "models" / "independent_ppo"
 MODEL_DIR.mkdir(parents=True, exist_ok=True)
 
 N_AGENTS = 3
-TRAIN_TIMESTEPS = 256  # A functional test, not enough for research conclusions
+TRAIN_TIMESTEPS = 256
 BASE_SEED = 42
 
 
 class IdentifiedGymAgent(FinancialGymAgent):
-    """Keep track of which of the three market makers caused a kernel pause."""
-
     def act_on_wakeup(self):
         raw_state = super().act_on_wakeup()
         return {"agent_id": self.id, "raw_state": raw_state}
@@ -85,7 +83,7 @@ def run_shared_market(models):
         book_logging=False,
     )
 
-    # Non-learning background market makers remain in rmsc04 at this stage.
+    # Non-learning background market makers remain in rmsc04 
     # Each new experimental trader has a different account and agent ID.
     agents = []
     for index in range(N_AGENTS):
@@ -122,8 +120,7 @@ def run_shared_market(models):
         runner_hook=agents[0],
     )
 
-    # Reuse the confirmed observation and action mapping from the
-    # single-agent MarketMakingEnv. No additional simulations are started.
+    # Reuse the confirmed observation and action mapping from the single-agent MarketMakingEnv.
     adapters = [MarketMakingEnv() for _ in range(N_AGENTS)]
     by_id = {agent.id: index for index, agent in enumerate(agents)}
     actions_taken = [Counter() for _ in agents]
@@ -166,8 +163,7 @@ def run_shared_market(models):
                 flush=True,
             )
 
-            # ABIDES executes the submitted action and advances ALL agents
-            # until one of the three market makers next requests a decision.
+            # ABIDES executes the submitted action and advances ALL agents until one of the three market makers next requests a decision.
             event = kernel.runner((agents[index], action_commands))
     finally:
         kernel.terminate()
